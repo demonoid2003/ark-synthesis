@@ -1,4 +1,6 @@
 import os
+import json
+from pathlib import Path
 import re
 import secrets
 import time
@@ -10,8 +12,9 @@ from xml.etree import ElementTree
 
 import requests
 import psycopg
+from itsdangerous import URLSafeTimedSerializer, BadData
 import db
-from flask import Flask, abort, redirect, request, session, render_template_string, jsonify
+from flask import Flask, abort, redirect, request, session, render_template_string, jsonify, flash
 
 # Login-only test. No payments, RCON credentials, or item delivery.
 BASE = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
@@ -147,7 +150,7 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewp
 <title>ARK SYNTHESIS SHOP</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#42245f,transparent 58%),#0e081a;color:#f5edff;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;padding:24px;text-align:center}main{width:min(100%,560px);padding:clamp(22px,6vw,48px);background:#201332;border:1px solid #7952a6;border-radius:20px;box-shadow:0 12px 50px #09041288}h1{font-size:clamp(24px,5vw,36px);line-height:1.15;letter-spacing:1px}h2{color:#d9a8ff}a,button{display:inline-block;padding:12px 20px;margin:6px;color:#241036;background:#d9a8ff;text-decoration:none;border:0;border-radius:8px;font:inherit;font-weight:750;cursor:pointer}a.back{background:transparent;color:#e3c9f9;border:1px solid #7952a6}small{color:#c0add6}p{overflow-wrap:anywhere}</style>
 <main><h1>Ω ARK SYNTHESIS SHOP</h1><p>Личный кабинет Steam</p>
-{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}{% if steamid %}<section aria-labelledby="history-title" style="border-top:1px solid #7952a6;margin-top:24px;padding-top:16px;text-align:left"><h2 id="history-title">История заказов</h2>{% if db_error %}<p>История временно недоступна. Попробуйте обновить страницу.</p>{% elif orders %}{% for order in orders %}<article style="border:1px solid #7952a6;border-radius:10px;padding:12px;margin:10px 0"><strong>Заказ №{{ order.order_id }} · тестовый</strong><p>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }} UTC<br>Сервер: {{ order.server_name or 'Не указан' }}<br>{{ order.total_kopecks // 100 }}.{{ '%02d'|format(order.total_kopecks % 100) }} ₽<br>Оплата: {{ payment_labels[order.payment_status] }}<br>Выдача: {{ delivery_labels[order.delivery_status] }}</p></article>{% endfor %}{% else %}<p>У вас пока нет заказов.</p>{% endif %}</section>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
+{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}{% if steamid %}<section aria-labelledby="history-title" style="border-top:1px solid #7952a6;margin-top:24px;padding-top:16px;text-align:left"><h2 id="history-title">История заказов</h2>{% for message in get_flashed_messages() %}<p role="status" style="color:#86e8b3">{{ message }}</p>{% endfor %}{% if db_error %}<p>История временно недоступна. Попробуйте обновить страницу.</p>{% elif orders %}{% for order in orders %}<article style="border:1px solid #7952a6;border-radius:10px;padding:12px;margin:10px 0"><strong>Заказ №{{ order.order_id }} · тестовый</strong><p>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }} UTC<br>Сервер: {{ order.server_name or 'Не указан' }}<br>{{ order.total_kopecks // 100 }}.{{ '%02d'|format(order.total_kopecks % 100) }} ₽<br>Оплата: {{ payment_labels[order.payment_status] }}<br>Выдача: {{ delivery_labels[order.delivery_status] }}</p></article>{% endfor %}{% else %}<p>У вас пока нет заказов.</p>{% endif %}</section>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — реальная оплата и выдача отключены.</small></p></main></html>"""
 
 PAYMENT_LABELS = {"draft": "Черновик", "pending": "Ожидает оплаты", "paid": "Оплачен",
                   "failed": "Ошибка", "cancelled": "Отменён", "refunded": "Возврат"}
@@ -169,6 +172,68 @@ def available_servers():
     except (psycopg.Error, RuntimeError):
         app.logger.warning("PostgreSQL server list unavailable")
         return jsonify({"servers": [], "mode": "test", "delivery_enabled": False}), 503
+
+
+CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
+checkout_signer = URLSafeTimedSerializer(SECRET, salt="ark-test-checkout-v1")
+
+def checkout_items(raw):
+    if not raw or len(raw) > 2500:
+        abort(400, "Invalid cart")
+    parts = raw.split(",")
+    if len(parts) > len(CATALOG):
+        abort(400, "Too many items")
+    seen = set()
+    items = []
+    for part in parts:
+        match = re.fullmatch(r"([a-z0-9_]+):([1-9][0-9]?)", part)
+        if not match:
+            abort(400, "Invalid cart item")
+        product_id, quantity = match.group(1), int(match.group(2))
+        if product_id in seen or product_id not in CATALOG:
+            abort(400, "Unknown or duplicate product")
+        seen.add(product_id)
+        items.append({"product_id": product_id, "quantity": quantity, **CATALOG[product_id]})
+    return items
+
+CHECKOUT_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Тестовый заказ · ARK SYNTHESIS</title><style>
+*{box-sizing:border-box}body{margin:0;background:#10091d;color:#f5edff;font:16px/1.5 system-ui,sans-serif;padding:24px}main{max-width:680px;margin:32px auto;background:#211430;border:1px solid #7952a6;border-radius:20px;padding:24px}h1{color:#d9a8ff;font-size:26px}ul{padding:0;list-style:none}li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #503368}strong{color:#e4b7ff}button,a{display:inline-block;padding:12px 18px;margin:6px 6px 6px 0;border-radius:8px;font:inherit;font-weight:700}button{background:#d9a8ff;color:#241036;border:0;cursor:pointer}a{color:#d9a8ff}small{color:#c0add6}
+</style></head><body><main><h1>Ω Тестовый заказ</h1><p>Сервер: <strong>NEW Ark Synthesis Omega Pve x10 OMEGA</strong><br>Ragnarok · PvE ×10</p><p>SteamID64: {{ steamid }}</p><ul>{% for item in items %}<li><span>{{ item.name }} × {{ item.quantity }}</span><strong>{{ (item.unit_price_kopecks * item.quantity) // 100 }} ₽</strong></li>{% endfor %}</ul><p>Итого: <strong>{{ total // 100 }} ₽</strong></p><p><small>Это только тестовый черновик. Деньги не списываются, предметы не выдаются.</small></p><form method="post" action="/checkout/test"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="ticket" value="{{ ticket }}"><button type="submit">Подтвердить тестовый заказ</button></form><a href="{{ shop }}">← Вернуться в корзину магазина</a></main></body></html>"""
+
+@app.get("/checkout/test")
+def preview_test_order():
+    steamid = session.get("steamid")
+    if not steamid:
+        return redirect("/login?shop=1")
+    raw = request.args.get("items", "")
+    items = checkout_items(raw)
+    ticket = checkout_signer.dumps({"steamid": steamid, "items": raw, "key": secrets.token_hex(24)})
+    if not session.get("csrf"):
+        session["csrf"] = secrets.token_urlsafe(32)
+    return render_template_string(CHECKOUT_PAGE, steamid=steamid, items=items,
+        total=sum(i["quantity"] * i["unit_price_kopecks"] for i in items),
+        csrf=session["csrf"], ticket=ticket, shop=SHOP + "#catalog")
+
+@app.post("/checkout/test")
+def confirm_test_order():
+    steamid = session.get("steamid")
+    csrf = session.get("csrf", "")
+    if not steamid or not csrf or not secrets.compare_digest(csrf, request.form.get("csrf", "")):
+        abort(403)
+    try:
+        ticket = checkout_signer.loads(request.form.get("ticket", ""), max_age=600)
+    except BadData:
+        abort(400, "Checkout expired. Open your cart again.")
+    if ticket.get("steamid") != steamid or not re.fullmatch(r"[a-f0-9]{48}", ticket.get("key", "")):
+        abort(403)
+    items = checkout_items(ticket.get("items", ""))
+    try:
+        order_id = db.create_test_order(steamid, ticket["key"], items)
+    except (psycopg.Error, RuntimeError):
+        app.logger.warning("Test checkout storage unavailable")
+        abort(503, "Order storage unavailable. Retry the same confirmation.")
+    flash("Тестовый заказ №" + str(order_id) + " сохранён. Оплата и выдача отключены.")
+    return redirect("/#history-title", code=303)
 
 @app.get("/health/db")
 def database_health():
