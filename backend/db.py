@@ -62,3 +62,39 @@ def list_servers():
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT server_id, display_name FROM game_servers WHERE enabled AND server_id = %s", ("omega_server21",))
             return cur.fetchall()
+
+def create_test_order(steam_id, checkout_key, items):
+    """Store a draft and its item price snapshot atomically. No fulfillment."""
+    ensure_schema()
+    total = sum(item["quantity"] * item["unit_price_kopecks"] for item in items)
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO shop_users (steam_id) VALUES (%s) ON CONFLICT (steam_id) DO UPDATE SET last_seen_at = now()",
+            (steam_id,),
+        )
+        row = conn.execute(
+            """INSERT INTO shop_orders
+                 (steam_id, server_id, total_kopecks, is_test, payment_status, delivery_status, checkout_key)
+               SELECT %s, server_id, %s, true, 'draft', 'not_started', %s
+               FROM game_servers WHERE server_id = 'omega_server21' AND enabled
+               ON CONFLICT (checkout_key) DO NOTHING RETURNING order_id""",
+            (steam_id, total, checkout_key),
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT order_id FROM shop_orders WHERE checkout_key = %s AND steam_id = %s",
+                (checkout_key, steam_id),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("Test server unavailable")
+            return row[0]
+        order_id = row[0]
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO shop_order_items
+                   (order_id, product_id, product_name, quantity, unit_price_kopecks)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                [(order_id, item["product_id"], item["name"], item["quantity"],
+                  item["unit_price_kopecks"]) for item in items],
+            )
+        return order_id
