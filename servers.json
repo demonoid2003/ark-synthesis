@@ -1,3 +1,14 @@
 {
-  "battlemetricsIds": []
+  "servers": [
+    {
+      "name": "ARK SYNTHESIS OMEGA PvE x10",
+      "map": "Ragnarok",
+      "ip": "79.120.9.44",
+      "gamePort": 7850,
+      "queryPort": 27050,
+      "slots": 70,
+      "gameMonitoringId": 20597548,
+      "wargmId": 83277
+    }
+  ]
 }
