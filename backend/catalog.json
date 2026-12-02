@@ -1,0 +1,158 @@
+{
+  "omega_rex": {
+    "name": "Omega Rex",
+    "unit_price_kopecks": 39900
+  },
+  "omega_giga": {
+    "name": "Omega Giganotosaurus",
+    "unit_price_kopecks": 49900
+  },
+  "omega_carcharo": {
+    "name": "Omega Carcharodontosaurus",
+    "unit_price_kopecks": 49900
+  },
+  "omega_spino": {
+    "name": "Omega Spino",
+    "unit_price_kopecks": 37900
+  },
+  "omega_shadowmane": {
+    "name": "Omega Shadowmane",
+    "unit_price_kopecks": 42900
+  },
+  "omega_wyvern": {
+    "name": "Omega Wyvern",
+    "unit_price_kopecks": 44900
+  },
+  "omega_basilisk": {
+    "name": "Omega Basilisk",
+    "unit_price_kopecks": 35900
+  },
+  "omega_reaper": {
+    "name": "Omega Reaper",
+    "unit_price_kopecks": 46900
+  },
+  "omega_allo": {
+    "name": "Omega Allosaurus",
+    "unit_price_kopecks": 32900
+  },
+  "omega_theri": {
+    "name": "Omega Therizinosaur",
+    "unit_price_kopecks": 34900
+  },
+  "godlike_griffin": {
+    "name": "Godlike Griffin",
+    "unit_price_kopecks": 69900
+  },
+  "godlike_rex": {
+    "name": "Godlike Rex",
+    "unit_price_kopecks": 74900
+  },
+  "godlike_giga": {
+    "name": "Godlike Giganotosaurus",
+    "unit_price_kopecks": 84900
+  },
+  "godlike_wyvern": {
+    "name": "Godlike Wyvern",
+    "unit_price_kopecks": 79900
+  },
+  "godlike_shadowmane": {
+    "name": "Godlike Shadowmane",
+    "unit_price_kopecks": 72900
+  },
+  "ancient_rex": {
+    "name": "Ancient Rex",
+    "unit_price_kopecks": 114900
+  },
+  "ancient_giga": {
+    "name": "Ancient Giganotosaurus",
+    "unit_price_kopecks": 149900
+  },
+  "ancient_carcharo": {
+    "name": "Ancient Carcharodontosaurus",
+    "unit_price_kopecks": 139900
+  },
+  "ancient_spino": {
+    "name": "Ancient Spino",
+    "unit_price_kopecks": 109900
+  },
+  "ancient_shadowmane": {
+    "name": "Ancient Shadowmane",
+    "unit_price_kopecks": 124900
+  },
+  "ancient_wyvern": {
+    "name": "Ancient Wyvern",
+    "unit_price_kopecks": 139900
+  },
+  "ancient_basilisk": {
+    "name": "Ancient Basilisk",
+    "unit_price_kopecks": 99900
+  },
+  "ancient_reaper": {
+    "name": "Ancient Reaper",
+    "unit_price_kopecks": 134900
+  },
+  "ancient_allo": {
+    "name": "Ancient Allosaurus",
+    "unit_price_kopecks": 94900
+  },
+  "ancient_theri": {
+    "name": "Ancient Therizinosaur",
+    "unit_price_kopecks": 99900
+  },
+  "ancient_griffin": {
+    "name": "Ancient Griffin",
+    "unit_price_kopecks": 129900
+  },
+  "midas_set": {
+    "name": "Midas — полный комплект",
+    "unit_price_kopecks": 99900
+  },
+  "midas_helmet": {
+    "name": "Midas — шлем",
+    "unit_price_kopecks": 22900
+  },
+  "midas_chest": {
+    "name": "Midas — нагрудник",
+    "unit_price_kopecks": 29900
+  },
+  "midas_gloves": {
+    "name": "Midas — перчатки",
+    "unit_price_kopecks": 22900
+  },
+  "midas_legs": {
+    "name": "Midas — поножи",
+    "unit_price_kopecks": 25900
+  },
+  "midas_boots": {
+    "name": "Midas — сапоги",
+    "unit_price_kopecks": 22900
+  },
+  "legend_gold_digger": {
+    "name": "Gold Digger — Multi-Tool",
+    "unit_price_kopecks": 49900
+  },
+  "legend_pick": {
+    "name": "Легендарная кирка",
+    "unit_price_kopecks": 14900
+  },
+  "legend_hatchet": {
+    "name": "Легендарный топор",
+    "unit_price_kopecks": 14900
+  },
+  "legend_sickle": {
+    "name": "Легендарный серп",
+    "unit_price_kopecks": 14900
+  },
+  "legend_chainsaw": {
+    "name": "Легендарная бензопила",
+    "unit_price_kopecks": 29900
+  },
+  "legend_drill": {
+    "name": "Легендарный бур",
+    "unit_price_kopecks": 34900
+  },
+  "resource_bundle_5000": {
+    "name": "OMEGA — набор ресурсов",
+    "unit_price_kopecks": 10000
+  }
+}
