@@ -241,9 +241,62 @@ def is_admin(steamid):
                if re.fullmatch(r"[0-9]{17}", v.strip())}
     return isinstance(steamid, str) and steamid in allowed
 
+
+def probe_admins():
+    return [v.strip() for v in os.environ.get("ADMIN_STEAM_IDS", "").split(",")
+            if re.fullmatch(r"7656119[0-9]{10}", v.strip())]
+
+def worker_enabled():
+    return len(os.environ.get("RCON_WORKER_TOKEN", "")) >= 32
+
+def require_worker():
+    expected = os.environ.get("RCON_WORKER_TOKEN", "")
+    supplied = request.headers.get("Authorization", "")
+    if not worker_enabled() or not secrets.compare_digest(
+            supplied.encode("utf-8"), ("Bearer " + expected).encode("utf-8")):
+        abort(403)
+
+@app.post("/admin/rcon-test/<int:order_id>")
+def queue_probe(order_id):
+    steamid = session.get("steamid")
+    csrf = session.get("csrf", "")
+    if not is_admin(steamid) or not csrf or not secrets.compare_digest(csrf, request.form.get("csrf", "")):
+        abort(403)
+    if not worker_enabled() or order_id > 9223372036854775807:
+        abort(409)
+    if request.form.get("action") == "verify":
+        ok = db.verify_rcon_test(order_id, steamid)
+    else:
+        ok = db.queue_rcon_test(order_id, steamid)
+    if not ok:
+        abort(409, "Test already queued or not available")
+    return redirect("/admin", code=303)
+
+@app.post("/api/worker/probe/claim")
+def claim_probe():
+    require_worker()
+    job = db.claim_rcon_test(probe_admins())
+    if not job:
+        return "", 204
+    return jsonify({"order_id": job["order_id"], "steamid": job["steam_id"],
+                    "server": "omega_server21", "kit": "webtest", "quantity": 1})
+
+@app.post("/api/worker/probe/report")
+def report_probe():
+    require_worker()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        abort(400)
+    order_id, result = body.get("order_id"), body.get("result")
+    if type(order_id) is not int or not 1 <= order_id <= 9223372036854775807 or result not in ("reply", "uncertain"):
+        abort(400)
+    if not db.report_rcon_test(order_id, result):
+        abort(409)
+    return jsonify({"status": "review"})
+
 ADMIN_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Администрирование · ARK SYNTHESIS</title><style>
 *{box-sizing:border-box}body{margin:0;background:#10091d;color:#f5edff;font:15px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #7952a6}h1{font-size:clamp(22px,4vw,36px);color:#e5c4ff}a{color:#d9a8ff}small{color:#c0add6}.stats{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}.stat,article{background:#211430;border:1px solid #7952a6;border-radius:12px;padding:18px}.stat{flex:1;min-width:170px}.stat strong{display:block;font-size:28px;color:#d9a8ff}article{margin:12px 0}article h2{margin:0 0 8px;font-size:20px}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0}dt{color:#c0add6;font-size:12px}dd{margin:0;overflow-wrap:anywhere}ul{padding:0;list-style:none}li{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #503368;padding:9px 0}.notice{border-left:3px solid #d9a8ff;padding:12px;background:#2c1a42}.next{display:inline-block;padding:12px 0}
-</style></head><body><main><header><h1>Ω Панель администратора</h1><a href="/">← Личный кабинет</a></header><p class="notice">Тестовый режим. Только просмотр. Оплата и выдача отключены.</p>{% if error %}<p>База временно недоступна. Обновите страницу.</p>{% else %}<section class="stats"><div class="stat"><small>Пользователи в базе</small><strong>{{ users }}</strong></div><div class="stat"><small>Тестовые заказы</small><strong>{{ count }}</strong></div><div class="stat"><small>Подключённый сервер</small><strong>Omega</strong>Server21 · Ragnarok</div></section><h2>Заказы игроков</h2>{% for o in orders %}<article><h2>Заказ №{{ o.order_id }} · тестовый</h2><dl><div><dt>SteamID64</dt><dd>{{ o.steam_id }}</dd></div><div><dt>Сервер</dt><dd>{{ o.server_name or 'Не указан' }}</dd></div><div><dt>Сумма</dt><dd>{{ money(o.total_kopecks) }}</dd></div><div><dt>Оплата</dt><dd>{{ payment_labels[o.payment_status] }}</dd></div><div><dt>Выдача</dt><dd>{{ delivery_labels[o.delivery_status] }}</dd></div><div><dt>Создан</dt><dd>{{ o.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</dd></div></dl><h3>Состав заказа</h3><ul>{% for item in o['items'] %}<li><span>{{ item.product_name }} × {{ item.quantity }}<br><small>{{ item.product_id }}</small></span><strong>{{ money(item.unit_price_kopecks * item.quantity) }}</strong></li>{% else %}<li>Нет позиций</li>{% endfor %}</ul></article>{% else %}<p>Заказов на этой странице нет.</p>{% endfor %}{% if before %}<a class="next" href="/admin">← Новые заказы</a> {% endif %}{% if next_before %}<a class="next" href="/admin?before={{ next_before }}">Следующие 50 заказов →</a>{% endif %}{% endif %}</main></body></html>"""
+</style></head><body><main><header><h1>Ω Панель администратора</h1><a href="/">← Личный кабинет</a></header><p class="notice">Тестовый режим. Оплата и выдача товаров отключены. Проверка RCON начисляет только 1 элемент (webtest) администратору.</p>{% if error %}<p>База временно недоступна. Обновите страницу.</p>{% else %}<section class="stats"><div class="stat"><small>Пользователи в базе</small><strong>{{ users }}</strong></div><div class="stat"><small>Тестовые заказы</small><strong>{{ count }}</strong></div><div class="stat"><small>Подключённый сервер</small><strong>Omega</strong>Server21 · Ragnarok</div></section><h2>Заказы игроков</h2>{% for o in orders %}<article><h2>Заказ №{{ o.order_id }} · тестовый</h2><dl><div><dt>SteamID64</dt><dd>{{ o.steam_id }}</dd></div><div><dt>Сервер</dt><dd>{{ o.server_name or 'Не указан' }}</dd></div><div><dt>Сумма</dt><dd>{{ money(o.total_kopecks) }}</dd></div><div><dt>Оплата</dt><dd>{{ payment_labels[o.payment_status] }}</dd></div><div><dt>Выдача</dt><dd>{{ delivery_labels[o.delivery_status] }}</dd></div><div><dt>Создан</dt><dd>{{ o.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</dd></div></dl><h3>Состав заказа</h3><ul>{% for item in o['items'] %}<li><span>{{ item.product_name }} × {{ item.quantity }}<br><small>{{ item.product_id }}</small></span><strong>{{ money(item.unit_price_kopecks * item.quantity) }}</strong></li>{% else %}<li>Нет позиций</li>{% endfor %}</ul>{% if o.steam_id == admin_id %}<p>Проверка RCON: {{ probe_states.get(o.order_id, 'не запущена') }}</p>{% if worker_ready and not probe_states.get(o.order_id) %}<form method="post" action="/admin/rcon-test/{{ o.order_id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Начислить тестовый webtest (1 элемент)</button></form>{% elif probe_states.get(o.order_id) in ['claimed','review'] %}<form method="post" action="/admin/rcon-test/{{ o.order_id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="verify"><label><input type="checkbox" required> Я получил 1 элемент через /kit webtest</label> <button type="submit">Подтвердить проверку</button></form>{% endif %}{% endif %}</article>{% else %}<p>Заказов на этой странице нет.</p>{% endfor %}{% if before %}<a class="next" href="/admin">← Новые заказы</a> {% endif %}{% if next_before %}<a class="next" href="/admin?before={{ next_before }}">Следующие 50 заказов →</a>{% endif %}{% endif %}</main></body></html>"""
 
 @app.get("/admin")
 def admin_dashboard():
@@ -257,14 +310,17 @@ def admin_dashboard():
         abort(400)
     before = int(raw) if raw else None
     orders, more, users, count = [], False, 0, 0
+    probe_states = {}
     error = False
     try:
         orders, more, users, count = db.admin_orders(before)
+        probe_states = db.rcon_test_states()
     except (psycopg.Error, RuntimeError):
         app.logger.warning("Admin order list unavailable")
         error = True
     return render_template_string(ADMIN_PAGE, orders=orders, error=error,
-        users=users, count=count, before=before,
+        users=users, count=count, before=before, probe_states=probe_states,
+        worker_ready=worker_enabled(), admin_id=steamid, csrf=session.get("csrf"),
         next_before=orders[-1]["order_id"] if more and orders else None,
         money=lambda n: f"{n // 100}.{n % 100:02d} ₽",
         payment_labels=PAYMENT_LABELS, delivery_labels=DELIVERY_LABELS), 503 if error else 200
