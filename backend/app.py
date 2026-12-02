@@ -39,7 +39,7 @@ used_nonces = {}
 lock = Lock()
 
 AVATAR_HOSTS = {"avatars.akamai.steamstatic.com", "avatars.cloudflare.steamstatic.com",
-                "avatars.steamstatic.com", "steamcdn-a.akamaihd.net",
+                "avatars.steamstatic.com", "avatars.fastly.steamstatic.com", "steamcdn-a.akamaihd.net",
                 "cdn.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com"}
 
 def clean_avatar(value):
@@ -243,7 +243,7 @@ def logout():
         abort(403)
     clear_grant()
     session.clear()
-    return redirect(SHOP + "#steam-logout")
+    return redirect(SHOP + "#steam-logout", code=303)
 
 @app.after_request
 def security_headers(response):
@@ -254,5 +254,5 @@ def security_headers(response):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.steamstatic.com https://steamcdn-a.akamaihd.net https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.steamstatic.com https://avatars.fastly.steamstatic.com https://steamcdn-a.akamaihd.net https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com; form-action 'self' https://demonoid2003.github.io; base-uri 'none'; frame-ancestors 'none'"
     return response
