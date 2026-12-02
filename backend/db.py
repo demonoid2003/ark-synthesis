@@ -46,10 +46,19 @@ def user_orders(steam_id):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                """SELECT order_id, total_kopecks, currency, is_test,
-                          payment_status, delivery_status, created_at
-                   FROM shop_orders WHERE steam_id = %s
-                   ORDER BY created_at DESC, order_id DESC LIMIT 50""",
+                """SELECT o.order_id, o.total_kopecks, o.currency, o.is_test,
+                          o.payment_status, o.delivery_status, o.created_at, s.display_name AS server_name
+                   FROM shop_orders o LEFT JOIN game_servers s ON s.server_id = o.server_id
+                   WHERE o.steam_id = %s
+                   ORDER BY o.created_at DESC, o.order_id DESC LIMIT 50""",
                 (steam_id,),
             )
+            return cur.fetchall()
+
+
+def list_servers():
+    ensure_schema()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT server_id, display_name FROM game_servers WHERE enabled AND server_id = %s", ("omega_server21",))
             return cur.fetchall()
