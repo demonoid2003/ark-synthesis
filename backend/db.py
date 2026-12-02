@@ -132,3 +132,52 @@ def admin_orders(before=None):
             cur.execute("SELECT count(*) AS orders FROM shop_orders WHERE is_test")
             count = cur.fetchone()["orders"]
             return orders, more, users, count
+
+
+def queue_rcon_test(order_id, steam_id):
+    ensure_schema()
+    with connect() as conn:
+        return conn.execute(
+            """INSERT INTO rcon_test_jobs (order_id, steam_id)
+               SELECT order_id, steam_id FROM shop_orders
+               WHERE order_id = %s AND steam_id = %s AND is_test
+                 AND server_id = 'omega_server21' AND payment_status = 'draft'
+                 AND delivery_status = 'not_started'
+               ON CONFLICT (order_id) DO NOTHING RETURNING order_id""",
+            (order_id, steam_id),
+        ).fetchone() is not None
+
+def claim_rcon_test(allowed):
+    ensure_schema()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """UPDATE rcon_test_jobs SET state = 'claimed', claimed_at = now()
+                   WHERE order_id = (SELECT order_id FROM rcon_test_jobs
+                    WHERE state = 'queued' AND steam_id = ANY(%s::text[])
+                    ORDER BY order_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                   RETURNING order_id, steam_id""", (allowed,))
+            return cur.fetchone()
+
+def report_rcon_test(order_id, result):
+    ensure_schema()
+    with connect() as conn:
+        return conn.execute(
+            """UPDATE rcon_test_jobs SET state = 'review', result = %s, finished_at = now()
+               WHERE order_id = %s AND state = 'claimed' RETURNING order_id""",
+            (result, order_id),
+        ).fetchone() is not None
+
+def verify_rcon_test(order_id, steam_id):
+    ensure_schema()
+    with connect() as conn:
+        return conn.execute(
+            """UPDATE rcon_test_jobs SET state = 'verified', finished_at = now()
+               WHERE order_id = %s AND steam_id = %s AND state IN ('claimed','review')
+               RETURNING order_id""", (order_id, steam_id),
+        ).fetchone() is not None
+
+def rcon_test_states():
+    ensure_schema()
+    with connect() as conn:
+        return dict(conn.execute("SELECT order_id, state FROM rcon_test_jobs ORDER BY order_id DESC LIMIT 500").fetchall())
