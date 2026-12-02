@@ -42,3 +42,14 @@ ON CONFLICT (server_id) DO UPDATE SET display_name = EXCLUDED.display_name, enab
 
 ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS checkout_key text;
 CREATE UNIQUE INDEX IF NOT EXISTS shop_orders_checkout_key_idx ON shop_orders (checkout_key);
+
+-- Isolated one-shot connection probe, not fulfillment of purchased products.
+CREATE TABLE IF NOT EXISTS rcon_test_jobs (
+    order_id bigint PRIMARY KEY REFERENCES shop_orders(order_id),
+    steam_id text NOT NULL REFERENCES shop_users(steam_id),
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','claimed','review','verified')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    claimed_at timestamptz,
+    finished_at timestamptz,
+    result text CHECK (result IN ('reply','uncertain'))
+);
