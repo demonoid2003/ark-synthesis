@@ -98,3 +98,37 @@ def create_test_order(steam_id, checkout_key, items):
                   item["unit_price_kopecks"]) for item in items],
             )
         return order_id
+
+def admin_orders(before=None):
+    """Read-only test order overview; called only after server-side admin authorization."""
+    ensure_schema()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """SELECT o.order_id, o.steam_id, o.total_kopecks, o.is_test,
+                          o.payment_status, o.delivery_status, o.created_at, s.display_name AS server_name
+                   FROM shop_orders o LEFT JOIN game_servers s ON s.server_id = o.server_id
+                   WHERE o.is_test AND (%s::bigint IS NULL OR o.order_id < %s::bigint)
+                   ORDER BY o.order_id DESC LIMIT 51""",
+                (before, before),
+            )
+            orders = cur.fetchall()
+            more = len(orders) > 50
+            orders = orders[:50]
+            if orders:
+                cur.execute(
+                    """SELECT order_id, product_id, product_name, quantity, unit_price_kopecks
+                       FROM shop_order_items WHERE order_id = ANY(%s::bigint[])
+                       ORDER BY order_id, product_id""",
+                    ([o["order_id"] for o in orders],),
+                )
+                grouped = {}
+                for item in cur.fetchall():
+                    grouped.setdefault(item["order_id"], []).append(item)
+                for order in orders:
+                    order["items"] = grouped.get(order["order_id"], [])
+            cur.execute("SELECT count(*) AS users FROM shop_users")
+            users = cur.fetchone()["users"]
+            cur.execute("SELECT count(*) AS orders FROM shop_orders WHERE is_test")
+            count = cur.fetchone()["orders"]
+            return orders, more, users, count
