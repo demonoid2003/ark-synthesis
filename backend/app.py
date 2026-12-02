@@ -150,7 +150,7 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewp
 <title>ARK SYNTHESIS SHOP</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#42245f,transparent 58%),#0e081a;color:#f5edff;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;padding:24px;text-align:center}main{width:min(100%,560px);padding:clamp(22px,6vw,48px);background:#201332;border:1px solid #7952a6;border-radius:20px;box-shadow:0 12px 50px #09041288}h1{font-size:clamp(24px,5vw,36px);line-height:1.15;letter-spacing:1px}h2{color:#d9a8ff}a,button{display:inline-block;padding:12px 20px;margin:6px;color:#241036;background:#d9a8ff;text-decoration:none;border:0;border-radius:8px;font:inherit;font-weight:750;cursor:pointer}a.back{background:transparent;color:#e3c9f9;border:1px solid #7952a6}small{color:#c0add6}p{overflow-wrap:anywhere}</style>
 <main><h1>Ω ARK SYNTHESIS SHOP</h1><p>Личный кабинет Steam</p>
-{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}{% if steamid %}<section aria-labelledby="history-title" style="border-top:1px solid #7952a6;margin-top:24px;padding-top:16px;text-align:left"><h2 id="history-title">История заказов</h2>{% for message in get_flashed_messages() %}<p role="status" style="color:#86e8b3">{{ message }}</p>{% endfor %}{% if db_error %}<p>История временно недоступна. Попробуйте обновить страницу.</p>{% elif orders %}{% for order in orders %}<article style="border:1px solid #7952a6;border-radius:10px;padding:12px;margin:10px 0"><strong>Заказ №{{ order.order_id }} · тестовый</strong><p>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }} UTC<br>Сервер: {{ order.server_name or 'Не указан' }}<br>{{ order.total_kopecks // 100 }}.{{ '%02d'|format(order.total_kopecks % 100) }} ₽<br>Оплата: {{ payment_labels[order.payment_status] }}<br>Выдача: {{ delivery_labels[order.delivery_status] }}</p></article>{% endfor %}{% else %}<p>У вас пока нет заказов.</p>{% endif %}</section>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — реальная оплата и выдача отключены.</small></p></main></html>"""
+{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}{% if steamid %}<section aria-labelledby="history-title" style="border-top:1px solid #7952a6;margin-top:24px;padding-top:16px;text-align:left"><h2 id="history-title">История заказов</h2>{% for message in get_flashed_messages() %}<p role="status" style="color:#86e8b3">{{ message }}</p>{% endfor %}{% if db_error %}<p>История временно недоступна. Попробуйте обновить страницу.</p>{% elif orders %}{% for order in orders %}<article style="border:1px solid #7952a6;border-radius:10px;padding:12px;margin:10px 0"><strong>Заказ №{{ order.order_id }} · тестовый</strong><p>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }} UTC<br>Сервер: {{ order.server_name or 'Не указан' }}<br>{{ order.total_kopecks // 100 }}.{{ '%02d'|format(order.total_kopecks % 100) }} ₽<br>Оплата: {{ payment_labels[order.payment_status] }}<br>Выдача: {{ delivery_labels[order.delivery_status] }}</p></article>{% endfor %}{% else %}<p>У вас пока нет заказов.</p>{% endif %}</section>{% endif %}{% if admin_access %}<p><a href="/admin">Панель администратора</a></p>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — реальная оплата и выдача отключены.</small></p></main></html>"""
 
 PAYMENT_LABELS = {"draft": "Черновик", "pending": "Ожидает оплаты", "paid": "Оплачен",
                   "failed": "Ошибка", "cancelled": "Отменён", "refunded": "Возврат"}
@@ -235,6 +235,40 @@ def confirm_test_order():
     flash("Тестовый заказ №" + str(order_id) + " сохранён. Оплата и выдача отключены.")
     return redirect("/#history-title", code=303)
 
+
+def is_admin(steamid):
+    allowed = {v.strip() for v in os.environ.get("ADMIN_STEAM_IDS", "").split(",")
+               if re.fullmatch(r"[0-9]{17}", v.strip())}
+    return isinstance(steamid, str) and steamid in allowed
+
+ADMIN_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Администрирование · ARK SYNTHESIS</title><style>
+*{box-sizing:border-box}body{margin:0;background:#10091d;color:#f5edff;font:15px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #7952a6}h1{font-size:clamp(22px,4vw,36px);color:#e5c4ff}a{color:#d9a8ff}small{color:#c0add6}.stats{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}.stat,article{background:#211430;border:1px solid #7952a6;border-radius:12px;padding:18px}.stat{flex:1;min-width:170px}.stat strong{display:block;font-size:28px;color:#d9a8ff}article{margin:12px 0}article h2{margin:0 0 8px;font-size:20px}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0}dt{color:#c0add6;font-size:12px}dd{margin:0;overflow-wrap:anywhere}ul{padding:0;list-style:none}li{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #503368;padding:9px 0}.notice{border-left:3px solid #d9a8ff;padding:12px;background:#2c1a42}.next{display:inline-block;padding:12px 0}
+</style></head><body><main><header><h1>Ω Панель администратора</h1><a href="/">← Личный кабинет</a></header><p class="notice">Тестовый режим. Только просмотр. Оплата и выдача отключены.</p>{% if error %}<p>База временно недоступна. Обновите страницу.</p>{% else %}<section class="stats"><div class="stat"><small>Пользователи в базе</small><strong>{{ users }}</strong></div><div class="stat"><small>Тестовые заказы</small><strong>{{ count }}</strong></div><div class="stat"><small>Подключённый сервер</small><strong>Omega</strong>Server21 · Ragnarok</div></section><h2>Заказы игроков</h2>{% for o in orders %}<article><h2>Заказ №{{ o.order_id }} · тестовый</h2><dl><div><dt>SteamID64</dt><dd>{{ o.steam_id }}</dd></div><div><dt>Сервер</dt><dd>{{ o.server_name or 'Не указан' }}</dd></div><div><dt>Сумма</dt><dd>{{ money(o.total_kopecks) }}</dd></div><div><dt>Оплата</dt><dd>{{ payment_labels[o.payment_status] }}</dd></div><div><dt>Выдача</dt><dd>{{ delivery_labels[o.delivery_status] }}</dd></div><div><dt>Создан</dt><dd>{{ o.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</dd></div></dl><h3>Состав заказа</h3><ul>{% for item in o['items'] %}<li><span>{{ item.product_name }} × {{ item.quantity }}<br><small>{{ item.product_id }}</small></span><strong>{{ money(item.unit_price_kopecks * item.quantity) }}</strong></li>{% else %}<li>Нет позиций</li>{% endfor %}</ul></article>{% else %}<p>Заказов на этой странице нет.</p>{% endfor %}{% if before %}<a class="next" href="/admin">← Новые заказы</a> {% endif %}{% if next_before %}<a class="next" href="/admin?before={{ next_before }}">Следующие 50 заказов →</a>{% endif %}{% endif %}</main></body></html>"""
+
+@app.get("/admin")
+def admin_dashboard():
+    steamid = session.get("steamid")
+    if not steamid:
+        return redirect("/login")
+    if not is_admin(steamid):
+        abort(403)
+    raw = request.args.get("before", "")
+    if raw and (not re.fullmatch(r"[1-9][0-9]{0,18}", raw) or int(raw) > 9223372036854775807):
+        abort(400)
+    before = int(raw) if raw else None
+    orders, more, users, count = [], False, 0, 0
+    error = False
+    try:
+        orders, more, users, count = db.admin_orders(before)
+    except (psycopg.Error, RuntimeError):
+        app.logger.warning("Admin order list unavailable")
+        error = True
+    return render_template_string(ADMIN_PAGE, orders=orders, error=error,
+        users=users, count=count, before=before,
+        next_before=orders[-1]["order_id"] if more and orders else None,
+        money=lambda n: f"{n // 100}.{n % 100:02d} ₽",
+        payment_labels=PAYMENT_LABELS, delivery_labels=DELIVERY_LABELS), 503 if error else 200
+
 @app.get("/health/db")
 def database_health():
     try:
@@ -258,7 +292,7 @@ def home():
             app.logger.warning("PostgreSQL order history unavailable")
     return render_template_string(PAGE, steamid=steamid, csrf=session.get("csrf"),
                                   profile=steam_profile(steamid) if steamid else {},
-                                  orders=orders, db_error=db_error,
+                                  orders=orders, db_error=db_error, admin_access=is_admin(steamid),
                                   payment_labels=PAYMENT_LABELS, delivery_labels=DELIVERY_LABELS)
 
 @app.get("/login")
