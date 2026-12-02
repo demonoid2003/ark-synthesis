@@ -9,6 +9,8 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree
 
 import requests
+import psycopg
+import db
 from flask import Flask, abort, redirect, request, session, render_template_string, jsonify
 
 # Login-only test. No payments, RCON credentials, or item delivery.
@@ -145,12 +147,46 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewp
 <title>ARK SYNTHESIS SHOP</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#42245f,transparent 58%),#0e081a;color:#f5edff;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;padding:24px;text-align:center}main{width:min(100%,560px);padding:clamp(22px,6vw,48px);background:#201332;border:1px solid #7952a6;border-radius:20px;box-shadow:0 12px 50px #09041288}h1{font-size:clamp(24px,5vw,36px);line-height:1.15;letter-spacing:1px}h2{color:#d9a8ff}a,button{display:inline-block;padding:12px 20px;margin:6px;color:#241036;background:#d9a8ff;text-decoration:none;border:0;border-radius:8px;font:inherit;font-weight:750;cursor:pointer}a.back{background:transparent;color:#e3c9f9;border:1px solid #7952a6}small{color:#c0add6}p{overflow-wrap:anywhere}</style>
 <main><h1>Ω ARK SYNTHESIS SHOP</h1><p>Личный кабинет Steam</p>
-{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
+{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}{% if steamid %}<section aria-labelledby="history-title" style="border-top:1px solid #7952a6;margin-top:24px;padding-top:16px;text-align:left"><h2 id="history-title">История заказов</h2>{% if db_error %}<p>История временно недоступна. Попробуйте обновить страницу.</p>{% elif orders %}{% for order in orders %}<article style="border:1px solid #7952a6;border-radius:10px;padding:12px;margin:10px 0"><strong>Заказ №{{ order.order_id }} · тестовый</strong><p>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }} UTC<br>{{ order.total_kopecks // 100 }}.{{ '%02d'|format(order.total_kopecks % 100) }} ₽<br>Оплата: {{ payment_labels[order.payment_status] }}<br>Выдача: {{ delivery_labels[order.delivery_status] }}</p></article>{% endfor %}{% else %}<p>У вас пока нет заказов.</p>{% endif %}</section>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
+
+PAYMENT_LABELS = {"draft": "Черновик", "pending": "Ожидает оплаты", "paid": "Оплачен",
+                  "failed": "Ошибка", "cancelled": "Отменён", "refunded": "Возврат"}
+DELIVERY_LABELS = {"not_started": "Не начата", "queued": "В очереди", "processing": "В обработке",
+                   "delivered": "Выдано", "failed": "Ошибка", "review": "Требуется проверка"}
+
+def remember_user(steamid):
+    try:
+        db.record_user(steamid)
+        return True
+    except (psycopg.Error, RuntimeError):
+        app.logger.warning("PostgreSQL user registration unavailable")
+        return False
+
+@app.get("/health/db")
+def database_health():
+    try:
+        if db.check_database():
+            return jsonify({"database": "ok", "schema": "ready", "mode": "test"})
+    except (psycopg.Error, RuntimeError):
+        app.logger.warning("PostgreSQL health check failed")
+    return jsonify({"database": "unavailable", "mode": "test"}), 503
 
 @app.get("/")
 def home():
     steamid = session.get("steamid")
-    return render_template_string(PAGE, steamid=steamid, csrf=session.get("csrf"), profile=steam_profile(steamid) if steamid else {})
+    orders = []
+    db_error = False
+    if steamid:
+        try:
+            db.record_user(steamid)
+            orders = db.user_orders(steamid)
+        except (psycopg.Error, RuntimeError):
+            db_error = True
+            app.logger.warning("PostgreSQL order history unavailable")
+    return render_template_string(PAGE, steamid=steamid, csrf=session.get("csrf"),
+                                  profile=steam_profile(steamid) if steamid else {},
+                                  orders=orders, db_error=db_error,
+                                  payment_labels=PAYMENT_LABELS, delivery_labels=DELIVERY_LABELS)
 
 @app.get("/login")
 def login():
@@ -233,6 +269,7 @@ def callback():
     from_shop = session.get("from_shop", False)
     session.clear()
     session["steamid"] = match.group(1)
+    remember_user(session["steamid"])
     session["csrf"] = secrets.token_urlsafe(32)
     return redirect("/shop/connect" if from_shop else "/")
 
