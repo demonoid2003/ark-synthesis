@@ -1,0 +1,55 @@
+"""PostgreSQL storage for the test storefront. Never log the connection URL."""
+import os
+from pathlib import Path
+from threading import Lock
+
+import psycopg
+from psycopg.rows import dict_row
+
+_schema_ready = False
+_schema_lock = Lock()
+SCHEMA = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+
+def connect():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("Database is not configured")
+    return psycopg.connect(url, connect_timeout=5,
+                           options="-c statement_timeout=5000 -c lock_timeout=3000")
+
+def ensure_schema():
+    global _schema_ready
+    with _schema_lock:
+        if _schema_ready:
+            return
+        with connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(183024611)")
+            conn.execute(SCHEMA, prepare=False)
+        _schema_ready = True
+
+def check_database():
+    ensure_schema()
+    with connect() as conn:
+        return conn.execute("SELECT 1").fetchone()[0] == 1
+
+def record_user(steam_id):
+    ensure_schema()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO shop_users (steam_id) VALUES (%s)
+               ON CONFLICT (steam_id) DO UPDATE SET last_seen_at = now()""",
+            (steam_id,),
+        )
+
+def user_orders(steam_id):
+    ensure_schema()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """SELECT order_id, total_kopecks, currency, is_test,
+                          payment_status, delivery_status, created_at
+                   FROM shop_orders WHERE steam_id = %s
+                   ORDER BY created_at DESC, order_id DESC LIMIT 50""",
+                (steam_id,),
+            )
+            return cur.fetchall()
