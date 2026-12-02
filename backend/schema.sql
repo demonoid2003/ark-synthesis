@@ -39,3 +39,6 @@ CREATE TABLE IF NOT EXISTS shop_order_items (
 INSERT INTO game_servers (server_id, display_name, enabled)
 VALUES ('omega_server21', 'NEW Ark Synthesis Omega Pve x10 OMEGA', true)
 ON CONFLICT (server_id) DO UPDATE SET display_name = EXCLUDED.display_name, enabled = true;
+
+ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS checkout_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS shop_orders_checkout_key_idx ON shop_orders (checkout_key);
