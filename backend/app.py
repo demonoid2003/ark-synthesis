@@ -30,11 +30,11 @@ app.config.update(
 pending = {}
 used_nonces = {}
 lock = Lock()
-PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ARK SYNTHESIS SHOP</title>
-<style>body{background:#101820;color:#eee;font:18px Arial;text-align:center;padding:80px 15px}a{display:inline-block;background:#24566b;padding:15px 25px;color:white;text-decoration:none;border-radius:8px}small{color:#aaa}</style>
-<h1>ARK SYNTHESIS SHOP</h1><p>Проверка авторизации через HTTPS</p>
-{% if steamid %}<h2>Вход выполнен!</h2><p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}<p><small>Тестовый режим — покупки и выдача отключены.</small></p></html>"""
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#42245f,transparent 58%),#0e081a;color:#f5edff;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;padding:24px;text-align:center}main{width:min(100%,560px);padding:clamp(22px,6vw,48px);background:#201332;border:1px solid #7952a6;border-radius:20px;box-shadow:0 12px 50px #09041288}h1{font-size:clamp(24px,5vw,36px);line-height:1.15;letter-spacing:1px}h2{color:#d9a8ff}a,button{display:inline-block;padding:12px 20px;margin:6px;color:#241036;background:#d9a8ff;text-decoration:none;border:0;border-radius:8px;font:inherit;font-weight:750;cursor:pointer}a.back{background:transparent;color:#e3c9f9;border:1px solid #7952a6}small{color:#c0add6}p{overflow-wrap:anywhere}</style>
+<main><h1>Ω ARK SYNTHESIS SHOP</h1><p>Личный кабинет Steam</p>
+{% if steamid %}<h2>Вход выполнен!</h2><p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}<p><a class="back" href="https://demonoid2003.github.io/ark-synthesis/shop/#catalog">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
 
 @app.get("/")
 def home():
