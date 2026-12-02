@@ -34,3 +34,8 @@ CREATE TABLE IF NOT EXISTS shop_order_items (
     unit_price_kopecks bigint NOT NULL CHECK (unit_price_kopecks >= 0),
     PRIMARY KEY (order_id, product_id)
 );
+
+-- Only Server21 is owned by this shop. Enabled means selectable for test orders only.
+INSERT INTO game_servers (server_id, display_name, enabled)
+VALUES ('omega_server21', 'NEW Ark Synthesis Omega Pve x10 OMEGA', true)
+ON CONFLICT (server_id) DO UPDATE SET display_name = EXCLUDED.display_name, enabled = true;
