@@ -4,10 +4,12 @@ import secrets
 import time
 from datetime import datetime, timezone
 from threading import Lock
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from html.parser import HTMLParser
+from xml.etree import ElementTree
 
 import requests
-from flask import Flask, abort, redirect, request, session, render_template_string
+from flask import Flask, abort, redirect, request, session, render_template_string, jsonify
 
 # Login-only test. No payments, RCON credentials, or item delivery.
 BASE = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
@@ -27,18 +29,128 @@ app.config.update(
     SESSION_COOKIE_PATH="/", TRUSTED_HOSTS=[BASE.removeprefix("https://")],
     MAX_CONTENT_LENGTH=4096,
 )
+SHOP = "https://demonoid2003.github.io/ark-synthesis/shop/"
+SHOP_ORIGIN = "https://demonoid2003.github.io"
+# These short-lived grants are ONLY for the public profile display, never purchases or identity authorization.
+shop_grants = {}
+profile_cache = {}
 pending = {}
 used_nonces = {}
 lock = Lock()
+
+AVATAR_HOSTS = {"avatars.akamai.steamstatic.com", "avatars.cloudflare.steamstatic.com",
+                "avatars.steamstatic.com", "steamcdn-a.akamaihd.net",
+                "cdn.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com"}
+
+def clean_avatar(value):
+    try:
+        p = urlsplit(value or "")
+        if p.scheme == "https" and p.hostname in AVATAR_HOSTS and not p.username and not p.password and len(value) < 500:
+            return value
+    except ValueError:
+        pass
+    return ""
+
+class ProfileMeta(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta = {}
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            a = dict(attrs)
+            if a.get("property") in {"og:title", "og:image"}:
+                self.meta[a["property"]] = a.get("content", "")
+
+def steam_profile(steamid):
+    now = time.time()
+    with lock:
+        cached = profile_cache.get(steamid)
+        if cached and cached[0] > now:
+            return cached[1]
+    result = {"steamid": steamid, "name": "", "avatar": ""}
+    key = os.environ.get("STEAM_API_KEY", "")
+    if key:
+        try:
+            r = requests.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/",
+                             params={"key": key, "steamids": steamid}, timeout=6)
+            r.raise_for_status()
+            player = next((p for p in r.json()["response"]["players"] if p.get("steamid") == steamid), {})
+            result.update(name=str(player.get("personaname") or "")[:100],
+                          avatar=clean_avatar(player.get("avatarmedium") or player.get("avatarfull")))
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            pass
+    if not result["name"] or not result["avatar"]:
+        try:
+            r = requests.get("https://steamcommunity.com/profiles/" + steamid + "/",
+                             params={"xml": "1"}, timeout=6, headers={"Accept-Language": "en"})
+            r.raise_for_status()
+            try:
+                root = ElementTree.fromstring(r.content)
+                if root.tag == "profile" and root.findtext("steamID64") == steamid:
+                    result["name"] = result["name"] or (root.findtext("steamID") or "")[:100]
+                    result["avatar"] = result["avatar"] or clean_avatar(root.findtext("avatarMedium") or root.findtext("avatarFull"))
+            except ElementTree.ParseError:
+                parser = ProfileMeta()
+                parser.feed(r.text)
+                title = parser.meta.get("og:title", "")
+                if title.startswith("Steam Community :: "):
+                    result["name"] = result["name"] or title.removeprefix("Steam Community :: ")[:100]
+                    result["avatar"] = result["avatar"] or clean_avatar(parser.meta.get("og:image"))
+        except (requests.RequestException, ValueError):
+            pass
+    with lock:
+        if len(profile_cache) >= 1000:
+            profile_cache.clear()
+        profile_cache[steamid] = (now + (600 if result["avatar"] else 60), result)
+    return result
+
+def clear_grant():
+    token = session.pop("shop_grant", None)
+    if token:
+        with lock:
+            shop_grants.pop(token, None)
+
+@app.get("/shop/connect")
+def shop_connect():
+    steamid = session.get("steamid")
+    if not steamid:
+        return redirect("/login?shop=1")
+    clear_grant()
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with lock:
+        for k in list(shop_grants):
+            if shop_grants[k][0] <= now:
+                shop_grants.pop(k, None)
+        if len(shop_grants) >= 5000:
+            abort(429)
+        shop_grants[token] = (now + 3600, steamid)
+    session["shop_grant"] = token
+    return redirect(SHOP + "#steam=" + token)
+
+@app.post("/api/shop-profile")
+def shop_profile():
+    if request.headers.get("Origin") != SHOP_ORIGIN:
+        abort(403)
+    token = request.form.get("grant", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return jsonify({"authenticated": False}), 401
+    with lock:
+        record = shop_grants.get(token)
+    if not record or record[0] <= time.time():
+        return jsonify({"authenticated": False}), 401
+    return jsonify({"authenticated": True, **steam_profile(record[1])})
+
 PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ARK SYNTHESIS SHOP</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#42245f,transparent 58%),#0e081a;color:#f5edff;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;padding:24px;text-align:center}main{width:min(100%,560px);padding:clamp(22px,6vw,48px);background:#201332;border:1px solid #7952a6;border-radius:20px;box-shadow:0 12px 50px #09041288}h1{font-size:clamp(24px,5vw,36px);line-height:1.15;letter-spacing:1px}h2{color:#d9a8ff}a,button{display:inline-block;padding:12px 20px;margin:6px;color:#241036;background:#d9a8ff;text-decoration:none;border:0;border-radius:8px;font:inherit;font-weight:750;cursor:pointer}a.back{background:transparent;color:#e3c9f9;border:1px solid #7952a6}small{color:#c0add6}p{overflow-wrap:anywhere}</style>
 <main><h1>Ω ARK SYNTHESIS SHOP</h1><p>Личный кабинет Steam</p>
-{% if steamid %}<h2>Вход выполнен!</h2><p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}<p><a class="back" href="https://demonoid2003.github.io/ark-synthesis/shop/#catalog">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
+{% if steamid %}<h2>Вход выполнен!</h2>{% if profile.avatar %}<img src="{{ profile.avatar }}" alt="Аватар Steam" width="84" height="84" referrerpolicy="no-referrer" style="border-radius:16px;border:2px solid #d9a8ff">{% endif %}{% if profile.name %}<h3>{{ profile.name }}</h3>{% endif %}<p>SteamID64: {{ steamid }}</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти</button></form>{% else %}<a href="/login">Войти через Steam</a>{% endif %}<p><a class="back" href="{{ '/shop/connect' if steamid else 'https://demonoid2003.github.io/ark-synthesis/shop/#catalog' }}">← Вернуться в магазин</a></p><p><small>Тестовый режим — покупки и выдача отключены.</small></p></main></html>"""
 
 @app.get("/")
 def home():
-    return render_template_string(PAGE, steamid=session.get("steamid"), csrf=session.get("csrf"))
+    steamid = session.get("steamid")
+    return render_template_string(PAGE, steamid=steamid, csrf=session.get("csrf"), profile=steam_profile(steamid) if steamid else {})
 
 @app.get("/login")
 def login():
@@ -51,8 +163,11 @@ def login():
         if len(pending) >= 2000:
             abort(429)
         pending[state] = now + 600
+    from_shop = request.args.get("shop") == "1"
+    clear_grant()
     session.clear()
     session["state"] = state
+    session["from_shop"] = from_shop
     params = {"openid.ns": NS, "openid.mode": "checkid_setup",
               "openid.return_to": BASE + "/callback?state=" + state,
               "openid.realm": BASE + "/", "openid.identity": SELECT,
@@ -115,24 +230,29 @@ def callback():
         if len(used_nonces) >= 10000:
             abort(429)
         used_nonces[nonce] = time.time() + 1200
+    from_shop = session.get("from_shop", False)
     session.clear()
     session["steamid"] = match.group(1)
     session["csrf"] = secrets.token_urlsafe(32)
-    return redirect("/")
+    return redirect("/shop/connect" if from_shop else "/")
 
 @app.post("/logout")
 def logout():
     csrf = session.get("csrf", "")
     if not csrf or not secrets.compare_digest(csrf, request.form.get("csrf", "")):
         abort(403)
+    clear_grant()
     session.clear()
-    return redirect("/")
+    return redirect(SHOP + "#steam-logout")
 
 @app.after_request
 def security_headers(response):
+    if request.path == "/api/shop-profile" and request.headers.get("Origin") == SHOP_ORIGIN:
+        response.headers["Access-Control-Allow-Origin"] = SHOP_ORIGIN
+        response.headers["Vary"] = "Origin"
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.steamstatic.com https://steamcdn-a.akamaihd.net https://cdn.akamai.steamstatic.com https://cdn.cloudflare.steamstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
